@@ -2,13 +2,11 @@
 
 A header for Neovim that says where you are: project, git, file and function. With it come a buffer line, a status line and a palette for `:` commands.
 
-```
-╭─ my-app  Go 1.25 example.com/my-app ─────────────────────────────────────────────────────────────────────────────╮
-│ Branch   main  ↑1  2h ago  fix: close the file              Changes  1 staged  2 changed                         │
-│ File     cmd/main.go  +12  -3  1 warning  148 lines         Inside   Server › Start                              │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- 1 main.go ●  2 server.go
-```
+![Go code in Neovim under a header with the branch, git changes, file and function](assets/header.png)
+
+![The palette above the command line, listing commands that start with w and what they do](assets/palette.png)
+
+The colors are [vespertine-84](https://github.com/ElDrinko/vespertine-84) Nightdrive, the font is [Monaspace Xenon](https://monaspace.githubnext.com).
 
 ## Install
 
