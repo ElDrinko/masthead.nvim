@@ -24,6 +24,10 @@ end
 check("pre-push stops main", accepts("pre-push", "refs/heads/x 1 refs/heads/main 0\n"), false)
 check("pre-push lets a branch through", accepts("pre-push", "refs/heads/x 1 refs/heads/x 0\n"), true)
 
+-- the release workflow makes a tag of it
+local version = vim.fn.readfile("VERSION")
+check("VERSION is like 1.2.3", #version == 1 and version[1]:match("^%d+%.%d+%.%d+$") ~= nil, true)
+
 -- the header behaves like it was not a window
 vim.opt.runtimepath:prepend(vim.fn.getcwd())
 api.nvim_set_hl(0, "MastheadBad", { fg = "#ff0000" })
