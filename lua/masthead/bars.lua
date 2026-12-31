@@ -6,7 +6,7 @@ local api = vim.api
 local width = api.nvim_strwidth
 local M = {}
 
-local HEIGHT = 4
+local rows -- fields of the header, see M.setup()
 local BRANCH = "\u{e725} "
 local shown = true -- switched with M.toggle()
 local head_buf, tabs_buf
@@ -32,7 +32,8 @@ end
 
 -- rows the header takes; small terminals need the space for text
 function M.height()
-  return shown and vim.o.lines >= 24 and vim.o.columns >= 60 and HEIGHT or 0
+  local height = #rows + 2
+  return shown and vim.o.lines >= 20 + height and vim.o.columns >= 60 and height or 0
 end
 
 -- with a space after it; nothing if mini.icons is not set up
@@ -122,12 +123,78 @@ local function add_problems(row, n, where)
   end
 end
 
-local function draw_header(buf, win)
-  local f, name = facts.of(buf), api.nvim_buf_get_name(buf)
-  local w, stop = vim.o.columns, vim.o.columns - 1
-  local git = f.git
+-- What the header can show. A field gets { buf, win, wide } and returns its label and chunks,
+-- or nothing. It is not wide if it shares its line and label with the rest of the row.
+local FIELDS = {}
 
-  canvas.clear(head_buf, HEIGHT)
+function FIELDS.branch(at)
+  local f = facts.of(at.buf)
+  local git = f.git
+  if not git then return { label = "Branch", { f.repo == false and "no git" or "...", "MastheadTag" } } end
+  local out = { label = "Branch", { BRANCH .. (git.branch or "?"), "MastheadBranch" } }
+  if git.ahead > 0 then table.insert(out, { "↑" .. git.ahead, "MastheadWarn" }) end
+  if git.behind > 0 then table.insert(out, { "↓" .. git.behind, "MastheadWarn" }) end
+  if git.detached then table.insert(out, { "no branch", "MastheadBad" }) end
+  if f.state then table.insert(out, { f.state, "MastheadBad" }) end
+  if f.time and at.wide then
+    local ago = os.time() - f.time < 60 and "just now" or facts.ago(f.time) .. " ago"
+    table.insert(out, { ago .. "  " .. f.subject, "MastheadTag" })
+  end
+  return out
+end
+
+function FIELDS.changes(at)
+  local git, out = facts.of(at.buf).git, { label = "Changes" }
+  if git then
+    for _, k in ipairs({
+      { "conflicts", "in conflict", "MastheadBad" }, { "staged", "staged", "MastheadGood" }, { "changed", "changed", "MastheadWarn" },
+      { "new", "new", "MastheadCount" }, { "stash", "stashed", "MastheadTag" },
+    }) do
+      if git[k[1]] > 0 then table.insert(out, { git[k[1]] .. " " .. k[2], k[3] }) end
+    end
+    if #out == 0 then out[1] = { "clean", "MastheadGood" } end
+  end
+  local unsaved, elsewhere = 0, { 0, 0 }
+  for _, b in ipairs(buffers.list()) do unsaved = unsaved + (vim.bo[b].modified and 1 or 0) end
+  if unsaved > 0 then table.insert(out, { unsaved .. " unsaved", "MastheadChanged" }) end
+  for b, n in pairs(problems) do
+    if not api.nvim_buf_is_valid(b) then
+      problems[b] = nil
+    elseif b ~= at.buf then
+      elsewhere = { elsewhere[1] + n[1], elsewhere[2] + n[2] }
+    end
+  end
+  add_problems(out, elsewhere, " elsewhere")
+  return out
+end
+
+-- a special buffer, or an empty one without a name
+local function no_file(buf)
+  return vim.bo[buf].buftype ~= "" or (api.nvim_buf_get_name(buf) == "" and not vim.bo[buf].modified)
+end
+
+function FIELDS.file(at)
+  local buf = at.buf
+  if no_file(buf) then return { label = "Folder", { vim.fn.fnamemodify(vim.uv.cwd(), ":~"), "MastheadName" } } end
+  local out = { label = "File", { display(buf), "MastheadName" } }
+  if vim.bo[buf].readonly then table.insert(out, { "read-only", "MastheadBad" }) end
+  local d = facts.diff(buf)
+  if d then vim.list_extend(out, { { "+" .. d[1], "MastheadGood" }, { "-" .. d[2], "MastheadBad" } }) end
+  add_problems(out, problems[buf] or { 0, 0 }, "")
+  local lines = api.nvim_buf_line_count(buf)
+  table.insert(out, { lines .. (lines == 1 and " line" or " lines"), "MastheadTag" })
+  return out
+end
+
+function FIELDS.inside(at)
+  if no_file(at.buf) then return end
+  local path = facts.inside(at.win, at.buf)
+  return { label = "Inside", #path == 0 and { "top level", "MastheadTag" } or { table.concat(path, " › "), "MastheadKey" } }
+end
+
+local function draw_header(buf, win)
+  local f, w = facts.of(buf), vim.o.columns
+  canvas.clear(head_buf, #rows + 2)
   local title = canvas.fit(f.name or "nvim", w - 8)
   local package = (f.package or "") ~= "" and canvas.fit(f.package, w - width(title) - 9) .. " " or ""
   local used = 4 + width(title) + width(package)
@@ -135,79 +202,32 @@ local function draw_header(buf, win)
     { "╭─", "MastheadEdge" }, { " " .. title .. " ", "FloatTitle" }, { package, "MastheadCount" },
     { ("─"):rep(w - used - 1) .. "╮", "MastheadEdge" },
   })
-  for row = 1, 2 do
-    canvas.put(head_buf, row, 0, 1, { { "│", "MastheadEdge" } })
-    canvas.put(head_buf, row, w - 1, w, { { "│", "MastheadEdge" } })
-  end
-  canvas.put(head_buf, 3, 0, w, { { "╰" .. ("─"):rep(w - 2) .. "╯", "MastheadEdge" } })
+  canvas.put(head_buf, #rows + 1, 0, w, { { "╰" .. ("─"):rep(w - 2) .. "╯", "MastheadEdge" } })
 
-  local branch, commit, changes = {}, {}, {}
-  if git then
-    branch[1] = { BRANCH .. (git.branch or "?"), "MastheadBranch" }
-    if git.ahead > 0 then table.insert(branch, { "↑" .. git.ahead, "MastheadWarn" }) end
-    if git.behind > 0 then table.insert(branch, { "↓" .. git.behind, "MastheadWarn" }) end
-    if git.detached then table.insert(branch, { "no branch", "MastheadBad" }) end
-    if f.state then table.insert(branch, { f.state, "MastheadBad" }) end
-    if f.time then
-      local ago = os.time() - f.time < 60 and "just now" or facts.ago(f.time) .. " ago"
-      commit[1] = { ago .. "  " .. f.subject, "MastheadTag" }
-    end
-    for _, k in ipairs({
-      { "conflicts", "in conflict", "MastheadBad" }, { "staged", "staged", "MastheadGood" }, { "changed", "changed", "MastheadWarn" },
-      { "new", "new", "MastheadCount" }, { "stash", "stashed", "MastheadTag" },
-    }) do
-      if git[k[1]] > 0 then table.insert(changes, { git[k[1]] .. " " .. k[2], k[3] }) end
-    end
-    if #changes == 0 then changes[1] = { "clean", "MastheadGood" } end
-  else
-    branch[1] = { f.repo == false and "no git" or "...", "MastheadTag" }
-  end
-  local unsaved, elsewhere = 0, { 0, 0 }
-  for _, b in ipairs(buffers.list()) do unsaved = unsaved + (vim.bo[b].modified and 1 or 0) end
-  if unsaved > 0 then table.insert(changes, { unsaved .. " unsaved", "MastheadChanged" }) end
-  for b, n in pairs(problems) do
-    if not api.nvim_buf_is_valid(b) then
-      problems[b] = nil
-    elseif b ~= buf then
-      elsewhere = { elsewhere[1] + n[1], elsewhere[2] + n[2] }
+  local function put(x, y, stop, field)
+    local at = canvas.put(head_buf, y, x, stop, { { ("%-8s "):format(field.label or ""), "MastheadTag" } })
+    for _, c in ipairs(field) do
+      if at + 1 >= stop then break end
+      at = canvas.put(head_buf, y, at, stop, { c }) + 2
     end
   end
-  add_problems(changes, elsewhere, " elsewhere")
-
-  local file, inside
-  local special = vim.bo[buf].buftype ~= ""
-  local nothing = special or (name == "" and not vim.bo[buf].modified)
-  if nothing then
-    file = { { vim.fn.fnamemodify(vim.uv.cwd(), ":~"), "MastheadName" } }
-  else
-    file = { { display(buf), "MastheadName" } }
-    if vim.bo[buf].readonly then table.insert(file, { "read-only", "MastheadBad" }) end
-    local d = facts.diff(buf)
-    if d then vim.list_extend(file, { { "+" .. d[1], "MastheadGood" }, { "-" .. d[2], "MastheadBad" } }) end
-    add_problems(file, problems[buf] or { 0, 0 }, "")
-    local lines = api.nvim_buf_line_count(buf)
-    table.insert(file, { lines .. (lines == 1 and " line" or " lines"), "MastheadTag" })
-    local path = facts.inside(win, buf)
-    inside = #path == 0 and { "top level", "MastheadTag" } or { table.concat(path, " › "), "MastheadKey" }
-  end
-
-  local function row(x, y, last_col, label, facts_)
-    local at = canvas.put(head_buf, y, x, last_col, { { ("%-8s "):format(label), "MastheadTag" } })
-    for _, c in ipairs(facts_) do
-      if at + 1 >= last_col then break end
-      at = canvas.put(head_buf, y, at, last_col, { c }) + 2
+  for y, row in ipairs(rows) do
+    canvas.put(head_buf, y, 0, 1, { { "│", "MastheadEdge" } })
+    canvas.put(head_buf, y, w - 1, w, { { "│", "MastheadEdge" } })
+    local wide = #row == 1 or (w - 2) / #row >= 49
+    local joined
+    for i, field in ipairs(row) do
+      -- an error here would come back with every key
+      local ok, got = pcall(type(field) == "function" and field or FIELDS[field], { buf = buf, win = win, wide = wide })
+      if not ok then got = { label = "Error", { vim.split(tostring(got), "\n")[1], "MastheadBad" } } end
+      if got and wide then
+        local function column(n) return 1 + math.floor((w - 2) * n / #row) end
+        put(math.max(column(i - 1), 2), y, i == #row and w - 1 or column(i) - 1, got)
+      elseif got then
+        joined = joined and vim.list_extend(joined, got) or got
+      end
     end
-  end
-  local label = nothing and "Folder" or "File"
-  if w - 2 >= 98 then
-    local mid = 1 + math.floor((w - 2) / 2)
-    row(2, 1, mid - 1, "Branch", vim.list_extend(branch, commit))
-    row(mid, 1, stop, "Changes", changes)
-    row(2, 2, mid - 1, label, file)
-    if inside then row(mid, 2, stop, "Inside", { inside }) end
-  else
-    row(2, 1, stop, "Branch", vim.list_extend(branch, changes))
-    row(2, 2, stop, label, vim.list_extend(file, { inside }))
+    if joined then put(2, y, w - 1, joined) end
   end
 end
 
@@ -222,7 +242,8 @@ local function place()
   local win, tabs_win = heads[page], tabs_wins[page]
   win = win and api.nvim_win_is_valid(win) and win or nil
   tabs_win = tabs_win and api.nvim_win_is_valid(tabs_win) and tabs_win or nil
-  local on = M.height() > 0
+  local height = M.height()
+  local on = height > 0
   -- setting an option or a window's place redraws the whole screen, also with the same value
   if vim.o.showtabline ~= (on and 0 or 2) then vim.o.showtabline = on and 0 or 2 end
   if not on then
@@ -232,7 +253,7 @@ local function place()
     return
   end
   if not win then
-    win = api.nvim_open_win(head_buf, false, { split = "above", win = -1, height = HEIGHT, style = "minimal", focusable = false })
+    win = api.nvim_open_win(head_buf, false, { split = "above", win = -1, height = height, style = "minimal", focusable = false })
     heads[page] = win
     for k, v in pairs({
       winfixheight = true, winfixbuf = true, winpinned = true, list = false, statuscolumn = "",
@@ -249,12 +270,12 @@ local function place()
   end
   -- something was opened above or beside it
   if api.nvim_win_get_position(win)[1] ~= 0 or api.nvim_win_get_width(win) ~= vim.o.columns then
-    api.nvim_win_set_config(win, { split = "above", win = -1, height = HEIGHT })
+    api.nvim_win_set_config(win, { split = "above", win = -1, height = height })
   end
-  if api.nvim_win_get_height(win) ~= HEIGHT then api.nvim_win_set_height(win, HEIGHT) end
-  local config = { relative = "editor", row = HEIGHT, col = 0, width = vim.o.columns, height = 1 }
+  if api.nvim_win_get_height(win) ~= height then api.nvim_win_set_height(win, height) end
+  local config = { relative = "editor", row = height, col = 0, width = vim.o.columns, height = 1 }
   if tabs_win then
-    if api.nvim_win_get_width(tabs_win) ~= vim.o.columns then api.nvim_win_set_config(tabs_win, config) end
+    if api.nvim_win_get_width(tabs_win) ~= vim.o.columns or api.nvim_win_get_position(tabs_win)[1] ~= height then api.nvim_win_set_config(tabs_win, config) end
   else
     tabs_wins[page] = api.nvim_open_win(tabs_buf, false, vim.tbl_extend("error", config, {
       style = "minimal", border = "none", focusable = false, zindex = 10, noautocmd = true,
@@ -395,7 +416,19 @@ local function colors()
   end
 end
 
-function M.setup()
+-- opts.header: rows of fields, each the name of one in FIELDS or a function like them.
+-- false starts without a header, M.toggle() still shows it.
+function M.setup(opts)
+  local header = (opts or {}).header
+  local new = header or { { "branch", "changes" }, { "file", "inside" } }
+  for _, row in ipairs(new) do
+    for _, field in ipairs(row) do
+      if type(field) ~= "function" and not FIELDS[field] then
+        error(("masthead: no field %s, there are: %s"):format(vim.inspect(field), table.concat(vim.fn.sort(vim.tbl_keys(FIELDS)), ", ")))
+      end
+    end
+  end
+  shown, rows = header ~= false, new
   if vim.fn.exists("+winpinned") == 0 then
     return vim.notify("masthead.nvim needs a newer Neovim", vim.log.levels.ERROR)
   end
