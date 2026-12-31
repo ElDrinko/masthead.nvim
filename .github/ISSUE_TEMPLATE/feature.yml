@@ -1,0 +1,17 @@
+name: Idea or question
+description: Suggest an improvement, or ask something
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What's on your mind?
+      description: For an idea, what would it help you with? It doesn't have to be thought through.
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Pull request
+      options:
+        - label: I'd like to build this myself

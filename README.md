@@ -97,6 +97,10 @@ The highlight groups link to standard ones, so any colorscheme works. Define the
 - `setup()` sets `statusline`, `tabline`, `showtabline`, `showcmdloc` and `laststatus=3`, and removes `blank` from `sessionoptions`. Don't use it together with another status line or buffer line plugin.
 - The header is a real window. If a plugin gets confused by it, run its code with `require("masthead").without(function() ... end)`. `require("masthead").height()` returns the rows it takes.
 
+## Contributing
+
+Bug reports, ideas and first pull requests are very welcome. [CONTRIBUTING.md](CONTRIBUTING.md) gets you started.
+
 ## License
 
 [MIT](LICENSE)

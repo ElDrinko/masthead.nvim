@@ -1,0 +1,24 @@
+name: Bug report
+description: Something looks wrong or doesn't work
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Neovim version
+      description: The first line of `nvim --version`
+      placeholder: NVIM v0.13.0
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong?
+      description: What do you see, and what did you expect? A screenshot helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+      description: Steps, and what you pass to `setup()`. Name other plugins that change the windows, the status line or the command line.
