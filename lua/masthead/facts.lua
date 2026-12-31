@@ -160,6 +160,9 @@ end
 -- names of what encloses the cursor, outermost first: types, functions, headings, keys
 local NAMED = { "function", "method", "class", "struct", "enum", "trait", "interface", "mod_item", "type_spec", "macro_def" }
 
+-- the type in the receiver of a Go method: `(r *Radio[T])` is Radio
+function M.receiver(text) return text:gsub("%b[]", ""):match("([^%s*(),]+),?%s*%)$") end
+
 function M.inside(win, buf)
   if not vim.treesitter.highlighter.active[buf] then return {} end
   local pos = vim.api.nvim_win_get_cursor(win)
@@ -184,6 +187,10 @@ function M.inside(win, buf)
     if name then
       local text = vim.split(vim.treesitter.get_node_text(name, buf), "\n")[1]:gsub("^[#%s\"']+", ""):gsub("[\"'%s]+$", "")
       table.insert(out, 1, vim.fn.strcharpart(text, 0, 40))
+      -- Go methods stand outside of their type
+      local receiver = kind == "method_declaration" and node:field("receiver")[1]
+      local owner = receiver and M.receiver(vim.treesitter.get_node_text(receiver, buf))
+      if owner then table.insert(out, 1, owner) end
     end
     node = node:parent()
   end

@@ -181,6 +181,11 @@ local g = facts.parse("# branch.oid 0123456789\n# branch.head main\n# branch.ab 
 check("git status", { g.branch, g.ahead, g.behind, g.stash, g.staged, g.changed, g.conflicts, g.new }, { "main", 2, 1, 3, 3, 2, 1, 1 })
 check("detached", facts.parse("# branch.oid 0123456789\n# branch.head (detached)\n").branch, "0123456")
 
+-- Go receivers; the parser is not part of Neovim
+for text, want in pairs({ ["(r *Radio)"] = "Radio", ["(Radio)"] = "Radio", ["(m Map[K, V])"] = "Map", ["(l *List[T],)"] = "List" }) do
+  check("receiver " .. text, facts.receiver(text), want)
+end
+
 -- the `:` palette, in another Neovim that can wait for keys
 local function child(opts)
   local job = vim.fn.jobstart({ vim.v.progpath, "--clean", "--headless", "--embed" }, { rpc = true })
