@@ -407,6 +407,8 @@ local GROUPS = {
   MastheadBranch = { link = "Special" },
   MastheadChanged = { link = "DiagnosticInfo" },
   MastheadMode = { link = "PmenuSel" },
+  MastheadSelected = { link = "PmenuSel" },
+  MastheadMatch = { link = "Special" },
   MastheadStatusBranch = { link = "StatusLine" },
 }
 

@@ -181,6 +181,41 @@ local g = facts.parse("# branch.oid 0123456789\n# branch.head main\n# branch.ab 
 check("git status", { g.branch, g.ahead, g.behind, g.stash, g.staged, g.changed, g.conflicts, g.new }, { "main", 2, 1, 3, 3, 2, 1, 1 })
 check("detached", facts.parse("# branch.oid 0123456789\n# branch.head (detached)\n").branch, "0123456")
 
+-- the `:` palette, in another Neovim that can wait for keys
+local function child(opts)
+  local job = vim.fn.jobstart({ vim.v.progpath, "--clean", "--headless", "--embed" }, { rpc = true })
+  local function lua(code, ...) return vim.rpcrequest(job, "nvim_exec_lua", code, { ... }) end
+  lua("vim.opt.runtimepath:prepend(...)", vim.fn.fnamemodify(vim.o.runtimepath:match("^[^,]+"), ":p"))
+  lua("require('masthead').setup(...)", opts)
+  -- the command line, and the frame's title with the first item if there is one
+  return function(keys)
+    vim.rpcrequest(job, "nvim_input", keys)
+    vim.wait(100, function() return false end)
+    return lua([[
+      for _, w in ipairs(vim.api.nvim_list_wins()) do
+        local c = vim.api.nvim_win_get_config(w)
+        if c.zindex == 250 then
+          local m = vim.api.nvim_buf_get_extmarks(vim.api.nvim_win_get_buf(w), -1, 0, { 0, -1 }, { details = true })
+          local text = vim.iter(m):map(function(x) return vim.iter(x[4].virt_text):map(function(t) return t[1] end):join("") end):join("|")
+          return { vim.fn.getcmdline(), c.title[2][1], text }
+        end
+      end
+      return { vim.fn.getcmdline() }
+    ]])
+  end
+end
+local press = child({})
+local seen = press(":wr")
+check("palette opens", { seen[1], seen[2] }, { "wr", " Commands " })
+check("the best match with what it does", { (seen[3] or ""):find("write", 1, true) ~= nil, (seen[3] or ""):find("file", 1, true) ~= nil }, { true, true })
+check("Tab chooses", press("<Tab>")[1], "write")
+check("S-Tab goes back", press("<S-Tab>")[1], "wr")
+check("Esc closes", press("<Esc>"), { "" })
+check("arguments", press(":set numb")[2], " Complete ")
+check("not for shell commands", press("<Esc>:!ls"), { "!ls" })
+check("not for a search", press("<Esc>/wr"), { "wr" })
+check("switched off", child({ palette = false })(":wr"), { "wr" })
+
 vim.fn.delete(dir, "rf")
 print(failed == 0 and "ok" or failed .. " failed")
 os.exit(failed == 0 and 0 or 1)
