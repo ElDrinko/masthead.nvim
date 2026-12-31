@@ -63,10 +63,15 @@ local b = api.nvim_get_current_buf()
 settle()
 check("header is on top", header(), full)
 check("windows", #splits(), 2)
-local top = ""
-for _, m in ipairs(api.nvim_buf_get_extmarks(api.nvim_win_get_buf(splits()[1]), -1, { 0, 0 }, { 0, -1 }, { details = true })) do
-  for _, chunk in ipairs(m[4].virt_text) do top = top .. chunk[1] end
+-- what a row of the header says
+local function row(n)
+  local out = ""
+  for _, m in ipairs(api.nvim_buf_get_extmarks(api.nvim_win_get_buf(splits()[1]), -1, { n, 0 }, { n, -1 }, { details = true })) do
+    for _, chunk in ipairs(m[4].virt_text) do out = out .. chunk[1] end
+  end
+  return out
 end
+local top = row(0)
 check("the frame is closed without a package", { api.nvim_strwidth(top), vim.endswith(top, "╮") }, { 150, true })
 
 -- focus
@@ -138,6 +143,28 @@ settle()
 check("switched off", #splits(), 1)
 bars.toggle()
 settle()
+
+-- fields
+local function has(n, ...)
+  return vim.iter({ ... }):all(function(s) return row(n):find(s, 1, true) ~= nil end)
+end
+require("masthead").setup({ header = {
+  { function(at) return { label = "Own", { "wide: " .. tostring(at.wide) } } end, "file", function() end, function() end },
+  { "inside" },
+  { function() error("oops") end },
+} })
+settle()
+check("height follows the rows", header(), { 0, 5, 150 })
+check("own field, joined with the next", has(1, "Own", "wide: false", "b.txt"), true)
+check("a row for one field", has(2, "Inside", "top level"), true)
+check("an error is shown in its field", has(3, "Error", "oops"), true)
+check("unknown field", (pcall(require("masthead").setup, { header = { { "brunch" } } })), false)
+require("masthead").setup({ header = false })
+settle()
+check("starts without a header", #splits(), 1)
+require("masthead").setup()
+settle()
+check("the default again", { header(), has(1, "Branch", "Changes"), has(2, "File", "Inside") }, { full, true, true })
 
 -- buffers
 local names = function() return vim.tbl_map(function(x) return vim.fs.basename(api.nvim_buf_get_name(x)) end, buffers.list()) end
