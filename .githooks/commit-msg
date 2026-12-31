@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Accepts only Conventional Commits. CI runs this too, for the PR title and commits.
+set -euo pipefail
+
+# git writes the message of a merge itself, and the squash drops it
+git rev-parse -q --verify MERGE_HEAD >/dev/null && exit 0
+
+types='build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test'
+subject=$(grep -m1 -vE '^(#|[[:space:]]*$)' "$1" || true)
+if ! grep -qE "^($types)(\([a-z0-9._/-]+\))?!?: [^ ]" <<<"$subject"; then
+  echo "not a Conventional Commit: '$subject'" >&2
+  echo "expected 'type(scope): what changed', with one of the types $types" >&2
+  exit 1
+fi
