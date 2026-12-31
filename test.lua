@@ -1,18 +1,10 @@
 -- Run: nvim --clean -l test.lua
+local api = vim.api
 local failed = 0
-local function check(what, ok, err)
-  if ok then return end
+local function check(what, got, want)
+  if vim.deep_equal(got, want) then return end
   failed = failed + 1
-  print(("FAIL %s%s"):format(what, err and ": " .. tostring(err) or ""))
-end
-
--- every module loads without other plugins
-vim.opt.runtimepath:prepend(vim.fn.getcwd())
-for name, kind in vim.fs.dir("lua", { depth = math.huge }) do
-  if kind == "file" and vim.endswith(name, ".lua") then
-    local module = name:gsub("%.lua$", ""):gsub("/init$", ""):gsub("/", ".")
-    check("require " .. module, pcall(require, module))
-  end
+  print(("FAIL %s: got %s, want %s"):format(what, vim.inspect(got), vim.inspect(want)))
 end
 
 -- the hooks
@@ -27,10 +19,141 @@ for subject, want in pairs({
   ["feature: add the header"] = false,
   [""] = false,
 }) do
-  check("commit-msg: " .. subject, accepts("commit-msg", subject .. "\n", "/dev/stdin") == want)
+  check("commit-msg: " .. subject, accepts("commit-msg", subject .. "\n", "/dev/stdin"), want)
 end
-check("pre-push stops main", not accepts("pre-push", "refs/heads/x 1 refs/heads/main 0\n"))
-check("pre-push lets a branch through", accepts("pre-push", "refs/heads/x 1 refs/heads/x 0\n"))
+check("pre-push stops main", accepts("pre-push", "refs/heads/x 1 refs/heads/main 0\n"), false)
+check("pre-push lets a branch through", accepts("pre-push", "refs/heads/x 1 refs/heads/x 0\n"), true)
 
+-- the header behaves like it was not a window
+vim.opt.runtimepath:prepend(vim.fn.getcwd())
+api.nvim_set_hl(0, "MastheadBad", { fg = "#ff0000" })
+require("masthead").setup()
+check("own colors win", api.nvim_get_hl(0, { name = "MastheadBad" }).fg, 0xff0000)
+vim.cmd.colorscheme("habamax")
+check("default colors survive a colorscheme", api.nvim_get_hl(0, { name = "MastheadName" }).bold, true)
+local bars, facts, buffers = require("masthead.bars"), require("masthead.facts"), require("masthead.buffers")
+
+local function settle()
+  vim.cmd.doautocmd("WinResized") -- comes from the main loop, which does not run here
+  bars.statusline()
+  vim.wait(80, function() return false end)
+end
+-- windows without floats, topmost row and height of the first
+local function splits()
+  return vim.tbl_filter(function(w) return api.nvim_win_get_config(w).relative == "" end, api.nvim_tabpage_list_wins(0))
+end
+local function header()
+  local w = splits()[1]
+  return { api.nvim_win_get_position(w)[1], api.nvim_win_get_height(w), api.nvim_win_get_width(w) }
+end
+local dir = vim.fn.tempname()
+vim.fn.mkdir(dir, "p")
+local function file(name, ...)
+  vim.fn.writefile({ ... }, dir .. "/" .. name)
+  return dir .. "/" .. name
+end
+vim.cmd.cd(dir)
+vim.o.lines, vim.o.columns = 40, 150
+local full = { 0, 4, 150 }
+
+vim.cmd.edit(file("a.txt", "a"))
+local a = api.nvim_get_current_buf()
+vim.cmd.edit(file("b.txt", "b"))
+local b = api.nvim_get_current_buf()
+settle()
+check("header is on top", header(), full)
+check("windows", #splits(), 2)
+local top = ""
+for _, m in ipairs(api.nvim_buf_get_extmarks(api.nvim_win_get_buf(splits()[1]), -1, { 0, 0 }, { 0, -1 }, { details = true })) do
+  for _, chunk in ipairs(m[4].virt_text) do top = top .. chunk[1] end
+end
+check("the frame is closed without a package", { api.nvim_strwidth(top), vim.endswith(top, "╮") }, { 150, true })
+
+-- focus
+local win = api.nvim_get_current_win()
+for _, keys in ipairs({ "k", "t", "w" }) do
+  vim.cmd("normal \23" .. keys)
+  check("focus stays after C-w " .. keys, api.nvim_get_current_win(), win)
+end
+vim.cmd.vsplit()
+local right = api.nvim_get_current_win()
+vim.cmd.wincmd("k")
+check("focus stays in the right split", api.nvim_get_current_win(), right)
+vim.cmd.wincmd("p")
+check("C-w p still knows the other split", api.nvim_get_current_win(), win)
+api.nvim_feedkeys(vim.keycode("<C-w>w<C-w>w"), "mx", false)
+check("C-w w goes round", api.nvim_get_current_win(), win)
+
+-- layout
+for _, cmd in ipairs({ "wincmd =", "wincmd K", "wincmd r", "topleft vsplit", "topleft split", "only", "resize 5", "botright copen", "only", "help", "only" }) do
+  pcall(vim.cmd, cmd)
+  settle()
+  check("header after " .. cmd, header(), full)
+end
+check("`only` leaves one split", #splits(), 2)
+
+-- closing
+vim.cmd.edit("a.txt")
+vim.cmd.close()
+settle()
+check("another window after `close`", { #splits(), header() }, { 2, full })
+vim.cmd.buffer(b)
+vim.cmd.bdelete()
+settle()
+check("another buffer after `bdelete`", { #splits(), api.nvim_get_current_buf() }, { 2, a })
+vim.cmd.tabnew("c.txt")
+settle()
+check("header in a new tab", header(), full)
+vim.cmd.quit()
+settle()
+check("`quit` closes the tab", { #api.nvim_list_tabpages(), header() }, { 1, full })
+api.nvim_buf_set_lines(a, 0, -1, false, { "changed" })
+check("`quit` asks about changes", (pcall(vim.cmd.quit)), false)
+settle()
+check("header is back after a refused `quit`", { #splits(), header() }, { 2, full })
+vim.cmd.write()
+
+-- sessions
+vim.cmd.vsplit("b.txt")
+settle()
+vim.cmd.mksession({ dir .. "/s.vim", bang = true })
+bars.without(function() end)
+vim.cmd("silent source " .. dir .. "/s.vim")
+settle()
+check("session restores the splits", { #splits(), header() }, { 3, full })
+vim.cmd.only()
+
+-- small terminals and switching it off
+vim.o.lines = 20
+vim.cmd.doautocmd("VimResized")
+settle()
+check("no header in a small terminal", { #splits(), vim.o.showtabline }, { 1, 2 })
+check("tabs in the tabline", bars.tabline():find("a.txt", 1, true) ~= nil, true)
+vim.o.lines = 40
+vim.cmd.doautocmd("VimResized")
+settle()
+check("header is back in a big terminal", { header(), vim.o.showtabline }, { full, 0 })
+bars.toggle()
+settle()
+check("switched off", #splits(), 1)
+bars.toggle()
+settle()
+
+-- buffers
+local names = function() return vim.tbl_map(function(x) return vim.fs.basename(api.nvim_buf_get_name(x)) end, buffers.list()) end
+local before = names()
+buffers.go(1)
+buffers.move(1)
+check("buffer moved right", { names()[1], names()[2] }, { before[2], before[1] })
+buffers.pin()
+buffers.close("unpinned")
+check("only the pinned one is left", names(), { before[1] })
+
+-- git
+local g = facts.parse("# branch.oid 0123456789\n# branch.head main\n# branch.ab +2 -1\n# stash 3\n1 M. N... x\n1 .M N... y\n1 MM N... z\n2 R. N... w\nu UU N... v\n? new file\n")
+check("git status", { g.branch, g.ahead, g.behind, g.stash, g.staged, g.changed, g.conflicts, g.new }, { "main", 2, 1, 3, 3, 2, 1, 1 })
+check("detached", facts.parse("# branch.oid 0123456789\n# branch.head (detached)\n").branch, "0123456")
+
+vim.fn.delete(dir, "rf")
 print(failed == 0 and "ok" or failed .. " failed")
 os.exit(failed == 0 and 0 or 1)
