@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Stops a push to main: changes get there through a pull request.
+set -euo pipefail
+
+while read -r _ _ remote_ref _; do
+  if [[ $remote_ref == refs/heads/main ]]; then
+    echo "main only changes through a pull request, push a branch instead" >&2
+    exit 1
+  fi
+done

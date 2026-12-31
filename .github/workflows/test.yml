@@ -1,0 +1,40 @@
+name: test
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited] # edited: the title may have changed
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check that the title and commits are Conventional Commits
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          commits=$(git log --no-merges --format=%s "$BASE..$HEAD")
+          failed=0
+          while IFS= read -r subject; do
+            .githooks/commit-msg <(echo "$subject") || failed=1
+          done <<<"$TITLE"$'\n'"$commits"
+          exit "$failed"
+      - name: Install Neovim
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download stable -R neovim/neovim -p nvim-linux-x86_64.tar.gz -D "$RUNNER_TEMP"
+          tar xf "$RUNNER_TEMP/nvim-linux-x86_64.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/nvim-linux-x86_64/bin" >> "$GITHUB_PATH"
+      - run: nvim --clean -l test.lua
